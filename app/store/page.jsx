@@ -60,7 +60,7 @@ export default function StorePage() {
         <div className="flex items-center justify-between">
           <div>
             <h1 className="font-heading text-2xl font-extrabold tracking-tight">
-              هواوشة ستور
+              هواوشه ستور
             </h1>
             <p className="mt-1 text-sm text-white/80">تسوّق وادفع مباشرة بعملة Pi</p>
           </div>
