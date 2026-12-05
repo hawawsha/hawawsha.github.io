@@ -1,41 +1,60 @@
-// pages/api/shop-assistant.js
+import { NextResponse } from 'next/server';
 import { rateLimit } from './_rateLimit';
-import { sanitize, secHeaders, sizeGuard } from './_security';
+import { sanitize, secHeaders, sizeGuard, jsonWithSec } from './_security';
 
-export default async function handler(req, res) {
-  secHeaders(res);
+export async function OPTIONS() {
+  const res = new NextResponse(null, { status: 204 });
+  return secHeaders(res);
+}
 
-  if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Method not allowed' });
+export async function POST(request) {
+  if (!sizeGuard(request, 8_000)) {
+    return jsonWithSec({ error: 'Payload too large' }, 413);
   }
 
-  if (!sizeGuard(req, res, 8_000)) return;
-
   // Rate limit: 20 رسالة في الدقيقة لكل IP
-  if (!rateLimit(req, res, {
+  const rl = rateLimit(request, {
     limit: 20,
     windowMs: 60_000,
     message: 'يرجى الانتظار قليلاً قبل إرسال رسالة أخرى'
-  })) return;
+  });
+
+  if (!rl.allowed) {
+    return jsonWithSec(
+      { error: rl.message },
+      429,
+      { 'Retry-After': String(rl.retryAfterSec) }
+    );
+  }
 
   const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
   if (!ANTHROPIC_API_KEY) {
-    return res.status(500).json({ error: 'Server configuration error' });
+    return jsonWithSec({ error: 'Server configuration error' }, 500);
   }
 
-  const message  = sanitize(req.body?.message || '', 500);
-  const history  = Array.isArray(req.body?.history) ? req.body.history : [];
+  let body;
+  try {
+    const rawText = await request.text();
+    if (Buffer.byteLength(rawText, 'utf8') > 8_000) {
+      return jsonWithSec({ error: 'Payload too large' }, 413);
+    }
+    body = JSON.parse(rawText || '{}');
+  } catch {
+    return jsonWithSec({ error: 'Invalid JSON body' }, 400);
+  }
+
+  const message = sanitize(body?.message || '', 500);
+  const history = Array.isArray(body?.history) ? body.history : [];
 
   if (!message) {
-    return res.status(400).json({ error: 'الرسالة فارغة' });
+    return jsonWithSec({ error: 'الرسالة فارغة' }, 400);
   }
 
-  // تحقق من سجل المحادثة وتنظيفه
   const cleanHistory = history
-    .slice(-10) // آخر 10 رسائل فقط لتجنب overflow
-    .filter(m => m.role && m.content && typeof m.content === 'string')
+    .slice(-10)
+    .filter(m => m && m.role && m.content && typeof m.content === 'string')
     .map(m => ({
-      role:    m.role === 'user' ? 'user' : 'assistant',
+      role: m.role === 'user' ? 'user' : 'assistant',
       content: sanitize(m.content, 500)
     }));
 
@@ -60,15 +79,15 @@ export default async function handler(req, res) {
     const response = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
-        'Content-Type':      'application/json',
-        'x-api-key':         ANTHROPIC_API_KEY,
+        'Content-Type': 'application/json',
+        'x-api-key': ANTHROPIC_API_KEY,
         'anthropic-version': '2023-06-01'
       },
       body: JSON.stringify({
-        model:      'claude-haiku-5-5',
+        model: 'claude-haiku-5-5',
         max_tokens: 400,
-        system:     SYSTEM_PROMPT,
-        messages:   [
+        system: SYSTEM_PROMPT,
+        messages: [
           ...cleanHistory,
           { role: 'user', content: message }
         ]
@@ -78,16 +97,15 @@ export default async function handler(req, res) {
 
     if (!response.ok) {
       console.error('[shop-assistant] Claude error:', response.status);
-      return res.status(500).json({ reply: 'عذراً، حدث خطأ مؤقت. حاول مرة أخرى.' });
+      return jsonWithSec({ reply: 'عذراً، حدث خطأ مؤقت. حاول مرة أخرى.' }, 500);
     }
 
-    const data  = await response.json();
+    const data = await response.json();
     const reply = data.content?.[0]?.text || 'عذراً، لم أفهم سؤالك. حاول مرة أخرى.';
 
-    return res.status(200).json({ reply });
-
-  } catch (e) {
+    return jsonWithSec({ reply }, 200);
+  } catch {
     console.error('[shop-assistant] error');
-    return res.status(500).json({ reply: 'تعذر الاتصال بالمساعد حالياً.' });
+    return jsonWithSec({ reply: 'تعذر الاتصال بالمساعد حالياً.' }, 500);
   }
 }
