@@ -1,5 +1,5 @@
 {
-  "name": "souq-pi",
+  "name": "hawawsheh-store",
   "version": "1.0.0",
   "private": true,
   "scripts": {
@@ -16,7 +16,7 @@
     "@stellar/stellar-sdk": "16.0.1",
     "lucide-react": "0.383.0",
     "clsx": "2.1.1",
-    "tailwind-merge": "2.4.0"
+    "tailwind-merge": "2.4.0",
     "@google/genai": "latest"
   },
   "devDependencies": {
